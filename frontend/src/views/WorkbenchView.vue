@@ -12,6 +12,15 @@
         <button class="btn" data-testid="export" type="button" @click="exportRows">
           导出{{ meta.name }}清单
         </button>
+        <button
+          v-if="meta.key === 'material_alloc'"
+          class="btn"
+          data-testid="open-reconcile-slip"
+          type="button"
+          @click="openSlip"
+        >
+          打开计量核对联
+        </button>
       </div>
     </header>
 
@@ -47,9 +56,32 @@
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in meta.fields" :key="column">
+            <template v-if="meta.key === 'supply_station' && column === '默认包装规格'">
+              <span :data-testid="`measure-spec-${row.id}`">{{ row[column] || '待核' }}</span>
+            </template>
+            <template v-else>{{ row[column] ?? '—' }}</template>
+          </td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
+            <button
+              v-if="meta.key === 'supply_station'"
+              class="link"
+              type="button"
+              :data-testid="`detail-${row.id}`"
+              @click="openStationDetail(row)"
+            >
+              核对详情
+            </button>
+            <button
+              v-if="meta.key === 'material_alloc'"
+              class="link"
+              type="button"
+              :data-testid="`alloc-detail-${row.id}`"
+              @click="openAllocationDetail(row)"
+            >
+              回查
+            </button>
             <button
               v-for="action in meta.actions"
               :key="action"
@@ -90,6 +122,19 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <StationMeasureDetail
+      v-if="stationDetailId !== null"
+      :station-id="stationDetailId"
+      @close="stationDetailId = null"
+      @refresh="reload"
+    />
+    <AllocationMeasureDetail
+      v-if="allocationDetailId !== null"
+      :alloc-id="allocationDetailId"
+      @close="allocationDetailId = null"
+    />
+    <MeasureReconcilePanel v-if="slipId !== null" :slip-id="slipId" @refresh="reload" />
   </section>
 </template>
 
@@ -103,6 +148,13 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import {
+  listReconcileSlips,
+  type ReconcileSlip,
+} from '@/api/measure-service'
+import AllocationMeasureDetail from '@/components/AllocationMeasureDetail.vue'
+import MeasureReconcilePanel from '@/components/MeasureReconcilePanel.vue'
+import StationMeasureDetail from '@/components/StationMeasureDetail.vue'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
@@ -115,6 +167,29 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const stationDetailId = ref<number | null>(null)
+const allocationDetailId = ref<number | null>(null)
+const slipId = ref<number | null>(null)
+
+function openStationDetail(row: EntryRow) {
+  stationDetailId.value = Number(row.id)
+}
+
+function openAllocationDetail(row: EntryRow) {
+  allocationDetailId.value = Number(row.id)
+}
+
+async function openSlip() {
+  errorMessage.value = ''
+  try {
+    const payload = await listReconcileSlips()
+    const slips: ReconcileSlip[] = payload.items
+    slipId.value = slips.length ? slips[0].id : null
+    if (!slips.length) errorMessage.value = '暂无计量核对联'
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '计量核对联读取失败'
+  }
+}
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },

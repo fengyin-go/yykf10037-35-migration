@@ -5,6 +5,9 @@
 """
 from __future__ import annotations
 
+from __future__ import annotations
+
+import copy
 from typing import Any
 
 from app.seed import SEED_ROWS
@@ -12,8 +15,22 @@ from app.seed import SEED_ROWS
 
 class Store:
     def __init__(self) -> None:
-        self._tables: dict[str, list[dict[str, Any]]] = {
+        self._tables: dict[str, list[dict[str, Any]]] = {}
+        self._aux: dict[str, list[dict[str, Any]]] = {}
+        self.reset()
+
+    def reset(self) -> None:
+        """按示例数据重建内存表；测试和重试场景靠它回到统一初始态。"""
+        # 深拷贝：种子里有嵌套的包装规格列表，浅拷贝会让测试间相互污染。
+        self._tables = copy.deepcopy({
             name: [dict(row) for row in rows] for name, rows in SEED_ROWS.items()
+        })
+        # 计量核对相关的侧表：迁移台账、规格备案、计量核对联。
+        # 它们不是业务模块，不进入 module_names / overview。
+        self._aux = {
+            "measure_migration": [],
+            "measure_filing": [],
+            "measure_reconcile": [],
         }
 
     def module_names(self) -> list[str]:
@@ -21,6 +38,13 @@ class Store:
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])
+
+    def aux_rows(self, table: str) -> list[dict[str, Any]]:
+        """侧表访问：迁移台账、规格备案、计量核对联等非模块数据。"""
+        return self._aux.setdefault(table, [])
+
+    def aux_names(self) -> list[str]:
+        return sorted(self._aux)
 
     def find(self, module: str, entry_id: int) -> dict[str, Any] | None:
         for row in self.rows(module):

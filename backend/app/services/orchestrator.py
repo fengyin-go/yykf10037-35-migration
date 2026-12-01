@@ -134,25 +134,57 @@ def on_warning_published(warning_id: int) -> dict[str, Any]:
 def check_material_stock(material_name: str, quantity: int) -> dict[str, Any]:
     """检查物资储备站储量是否满足调配需求。
 
-    物资调配消费物资储备数据：计算可用储量总和。
+    新旧计量并行时：已配置新计量的站点按「可发放量」（换算成瓶、扣除
+    未签收有效承诺）计入；其余站点仍沿用旧数量字段。待核站点的存量
+    保留原数量、不进入可发放量。
     """
-    available = 0
-    stations = []
-    for station in store.rows("supply_station"):
-        if station.get("status") == "已启用" and material_name and material_name in str(station.get("物资品类", "")):
-            stock = int(station.get("现存数量", 0))
-            available += stock
-            stations.append({
-                "站点名称": station.get("站点名称"),
-                "现存数量": stock,
-            })
+    from app.services.measure import available_quantity
 
+    legacy_available = 0
+    stations = []
+    measured = []
+    for station in store.rows("supply_station"):
+        if station.get("status") != "已启用" or not material_name:
+            continue
+        if material_name not in str(station.get("物资品类", "")):
+            continue
+        if station.get("计量单位"):
+            measured.append(station)
+            continue
+        stock = int(station.get("现存数量", 0))
+        legacy_available += stock
+        stations.append({
+            "站点名称": station.get("站点名称"),
+            "现存数量": stock,
+            "计量口径": "旧数量",
+        })
+
+    measure_total = 0
+    pending = []
+    if measured:
+        summary = available_quantity(material_name)
+        measure_total = summary["可用储量"]
+        for item in summary["站点明细"]:
+            stations.append({
+                "站点名称": item["站点"],
+                "可发放量": item["可发放量"],
+                "计量口径": "新计量",
+                "原箱数": item["原箱数"],
+                "每箱数量": item["每箱数量"],
+                "计入可发放": item["计入可发放"],
+            })
+        pending = summary["待核站点"]
+
+    available = legacy_available + measure_total
     sufficient = available >= quantity
     return {
         "请求数量": quantity,
         "可用储量": available,
         "是否充足": sufficient,
         "匹配站点": stations,
+        "待核站点": pending,
+        "旧数量可用": legacy_available,
+        "新计量可发放": measure_total,
         "短缺数量": max(0, quantity - available) if not sufficient else 0,
     }
 
